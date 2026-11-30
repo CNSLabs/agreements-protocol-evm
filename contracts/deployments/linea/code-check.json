@@ -1,0 +1,86 @@
+{
+  "network": "linea",
+  "chainId": "59144",
+  "checkedAt": "2026-11-30T18:27:23.033Z",
+  "record": {
+    "version": "1.1",
+    "implementation": "0xF093Da49cc6348e1C6B4D49dC9a85DB3dfAE4951",
+    "factory": "0x2Ed37Eea6a90E03130a37045486F850C775A90d3",
+    "deployedAt": "2026-11-30T18:27:07.447Z",
+    "deployer": "0x3793901C5eBB531F6CE5cE6E14a900BD3750591b"
+  },
+  "build": {
+    "commit": "836417bbec8ac6042a48f66e11d44b7202d9733f",
+    "contractSourceTree": "c9c592eb1d8ea0efa841826b70b97583ef3a8f21",
+    "uncommittedSourceChanges": false,
+    "solc": "0.8.24+commit.e11b9ed9",
+    "optimizer": {
+      "enabled": true,
+      "runs": 200
+    },
+    "viaIR": true,
+    "evmVersion": "cancun",
+    "openZeppelin": "5.4.0"
+  },
+  "contracts": [
+    {
+      "contract": "AgreementEngine",
+      "address": "0xF093Da49cc6348e1C6B4D49dC9a85DB3dfAE4951",
+      "codeBytes": 17378,
+      "codeMatchesBuild": true,
+      "chainCodeHash": "0x1d6ec0c02015f9ce3d90bbca948bbb27176e813d2da38f5fde688bd0752f5589",
+      "comparedCodeHash": "0xbbb6c8ba00cac58449452fec90d714472f96862095eb3b4328da680902642a39",
+      "immutableBytesSetAside": 224,
+      "immutableValues": [
+        "0xbf03ba09548afc2105363be95b92a5470960fbdddaa83503c57e04e8832e7202",
+        "0x000000000000000000000000000000000000000000000000000000000000e708",
+        "0x000000000000000000000000f093da49cc6348e1c6b4d49dc9a85db3dfae4951",
+        "0x1d571384ac7a5020cb410d565afb77026d968c28c7725d2733456cbc45577bea",
+        "0xc89efdaa54c0f20c7adf612882df0950f5a951637e0307cdcb4c672f298b8bc6",
+        "0x41677265656d656e74456e67696e65000000000000000000000000000000000f",
+        "0x3100000000000000000000000000000000000000000000000000000000000001"
+      ],
+      "immutablesNameChainId": true,
+      "immutablesNameOwnAddress": true,
+      "creation": {
+        "transaction": "0x6f247e44847d617a60331668ce1f08f39b096233cb7f1632b1a31d451b7b823f",
+        "block": 32752604,
+        "minedAt": "2026-11-30T18:27:00.000Z",
+        "from": "0x3793901C5eBB531F6CE5cE6E14a900BD3750591b",
+        "sentCodeMatchesBuild": true
+      }
+    },
+    {
+      "contract": "AgreementFactory",
+      "address": "0x2Ed37Eea6a90E03130a37045486F850C775A90d3",
+      "codeBytes": 7612,
+      "codeMatchesBuild": true,
+      "chainCodeHash": "0x4402207895aad8890709b4fa992368aa8a9e3b85c6c6668f172df457a79bc933",
+      "comparedCodeHash": "0x68c20c509a9a7c03a16c39894ae66dccdc65d14039783d9e9096ff6abb0b0a7d",
+      "immutableBytesSetAside": 480,
+      "immutableValues": [
+        "0x29269170fa0c989e032c9b889c842f00262ef87ee700f5502269cbdc1a06248a",
+        "0x000000000000000000000000000000000000000000000000000000000000e708",
+        "0x0000000000000000000000002ed37eea6a90e03130a37045486f850c775a90d3",
+        "0xe14ac7b96cf60de65961195bd135eb8121a4c0ab478f7d1ca0faedfb80936287",
+        "0xc89efdaa54c0f20c7adf612882df0950f5a951637e0307cdcb4c672f298b8bc6",
+        "0x41677265656d656e74466163746f727900000000000000000000000000000010",
+        "0x3100000000000000000000000000000000000000000000000000000000000001",
+        "0x000000000000000000000000f093da49cc6348e1c6b4d49dc9a85db3dfae4951"
+      ],
+      "immutablesNameChainId": true,
+      "immutablesNameOwnAddress": true,
+      "immutablesNameImplementation": true,
+      "creation": {
+        "transaction": "0x1d6d7c21b2a3d8304dbda4631481ef39b71d45a7f5019ffafb99a788a6f60528",
+        "block": 32752605,
+        "minedAt": "2026-11-30T18:27:04.000Z",
+        "from": "0x3793901C5eBB531F6CE5cE6E14a900BD3750591b",
+        "sentCodeMatchesBuild": true
+      }
+    }
+  ],
+  "factoryPointsAtRecordedImplementation": true,
+  "result": "match",
+  "failures": []
+}

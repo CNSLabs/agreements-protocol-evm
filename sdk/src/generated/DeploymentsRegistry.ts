@@ -9,12 +9,21 @@
 export const DeploymentsRegistry = {
   "deployments": {
     "8453": {
-      "implementation": "0x1c2961AC5e2fBE47b3C0654d7dF543dB04F031A6",
-      "factory": "0x76dAA59C02d902e7063E6328D2E64ACee6CC121e",
+      "implementation": "0x06a4baa8ef12BfA9Ded6EEaf43a75445E9aA9A5E",
+      "factory": "0xdEF723D2821842C7e8221F2c79cC365cf294cB2B",
       "chainId": "8453",
       "network": "base",
-      "deployedAt": "2026-05-26T17:30:43.563Z",
-      "deployer": "0x3793901C5eBB531F6CE5cE6E14a900BD3750591b"
+      "deployedAt": "2026-11-30T18:23:50.740Z",
+      "deployer": "0x3793901C5eBB531F6CE5cE6E14a900BD3750591b",
+      "version": "1.1",
+      "legacy": {
+        "version": "1.0",
+        "implementation": "0x1c2961AC5e2fBE47b3C0654d7dF543dB04F031A6",
+        "factory": "0x76dAA59C02d902e7063E6328D2E64ACee6CC121e",
+        "deployedAt": "2026-05-26T17:30:43.563Z",
+        "deployer": "0x3793901C5eBB531F6CE5cE6E14a900BD3750591b",
+        "deprecated": true
+      }
     },
     "59141": {
       "implementation": "0xB56C929CD240e6255BD5fdc471507CF21ebd4E57",
@@ -34,12 +43,21 @@ export const DeploymentsRegistry = {
       }
     },
     "59144": {
-      "implementation": "0x9263A3a927939Aa76bE7bFa1850A1ef50454e122",
-      "factory": "0xB772Ea12546fd7153Bf1F5ED7266B8faB0dAD6C9",
+      "implementation": "0xF093Da49cc6348e1C6B4D49dC9a85DB3dfAE4951",
+      "factory": "0x2Ed37Eea6a90E03130a37045486F850C775A90d3",
       "chainId": "59144",
       "network": "linea",
-      "deployedAt": "2026-04-28T18:32:36.415Z",
-      "deployer": "0x77Fb68De6B525122DDb70aD86889Cc028593f7C9"
+      "deployedAt": "2026-11-30T18:27:07.447Z",
+      "deployer": "0x3793901C5eBB531F6CE5cE6E14a900BD3750591b",
+      "version": "1.1",
+      "legacy": {
+        "version": "1.0",
+        "implementation": "0x9263A3a927939Aa76bE7bFa1850A1ef50454e122",
+        "factory": "0xB772Ea12546fd7153Bf1F5ED7266B8faB0dAD6C9",
+        "deployedAt": "2026-04-28T18:32:36.415Z",
+        "deployer": "0x77Fb68De6B525122DDb70aD86889Cc028593f7C9",
+        "deprecated": true
+      }
     },
     "84532": {
       "implementation": "0x2f11f5425C881E489e6aFEFb627D34177Bf530B0",
