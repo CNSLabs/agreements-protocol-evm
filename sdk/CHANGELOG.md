@@ -132,16 +132,23 @@ serves V1.1 deployments only:
 
 | Network | Chain | Factory |
 | --- | --- | --- |
+| Base | 8453 | `0xdEF723D2821842C7e8221F2c79cC365cf294cB2B` |
+| Linea | 59144 | `0x2Ed37Eea6a90E03130a37045486F850C775A90d3` |
 | Linea Sepolia | 59141 | `0x21fa3A97d40c31E98352A06CdcD01687E2AA87c5` |
 | Ethereum Sepolia | 11155111 | `0x7087953E8fbe85673fEe93e5c137A53fEDb8282f` |
 | Base Sepolia | 84532 | `0x85b1494393f4a8451736f4CfaABe1c4f02161a27` |
 
 Each record keeps the V1.0 pair it replaced under `legacy`.
 
-**A network without a V1.1 deployment returns nothing.** Base (8453) and Linea
-(59144) still have only V1.0 deployments, so every lookup returns `null` for
-them and they are absent from `listDeployments` and `getAllFactoryConfigs`. In
-0.1.4 these lookups returned the V1.0 factories. This client cannot drive a
-V1.0 factory with permits, and a V1.0 engine does not enforce a time window,
-so it no longer hands one out. Code that reads the registry for those networks
-must handle `null` until V1.1 is deployed there.
+**The lookups for Base and Linea return different factories than in 0.1.4.**
+In 0.1.4 they returned the V1.0 factories. They now return the V1.1 factories
+above, deployed on 2026-11-30. The V1.0 factories and the agreements created
+through them stay on chain, but this client cannot drive a V1.0 factory with
+permits, and a V1.0 engine does not enforce a time window. Code that still
+needs a V1.0 address reads it from the record's `legacy` field. In the release
+candidates (`0.2.0-rc.1`, `0.2.0-rc.2`) the lookups for these two networks
+returned `null`.
+
+**A network without a V1.1 deployment returns nothing.** Every lookup returns
+`null` for it, and it is absent from `listDeployments` and
+`getAllFactoryConfigs`. Every network in this release has a V1.1 deployment.
