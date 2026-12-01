@@ -14,6 +14,7 @@ import {
 } from "viem";
 import { AgreementJson, FieldType } from "./types.js";
 import { fieldToBytes32, inputToBytes32, getInputFieldTypes } from "./transformer.js";
+import { agreementIdSalt } from "./privacy.js";
 
 /**
  * A single data field to be submitted
@@ -71,11 +72,12 @@ export function encodeFieldValue(type: FieldType, value: unknown): Hex {
 }
 
 /**
- * Encode a single DataField
+ * Encode a single DataField. `idSalt` is the agreement's name salt, if its
+ * privacy section has one; the field's ID is then derived from it.
  */
-export function encodeDataField(field: DataFieldInput): EncodedDataField {
+export function encodeDataField(field: DataFieldInput, idSalt?: Hex): EncodedDataField {
   return {
-    id: fieldToBytes32(field.name),
+    id: fieldToBytes32(field.name, idSalt),
     fType: field.type,
     data: encodeFieldValue(field.type, field.value),
   };
@@ -84,18 +86,19 @@ export function encodeDataField(field: DataFieldInput): EncodedDataField {
 /**
  * Encode multiple DataFields into the payload format expected by submitInput
  */
-export function encodeDataFields(fields: DataFieldInput[]): EncodedDataField[] {
-  return fields.map(encodeDataField);
+export function encodeDataFields(fields: DataFieldInput[], idSalt?: Hex): EncodedDataField[] {
+  return fields.map((field) => encodeDataField(field, idSalt));
 }
 
 /**
  * Build the complete ABI-encoded payload for submitInput
  *
  * @param fields - Array of field inputs to encode
+ * @param idSalt - The agreement's name salt, if its privacy section has one
  * @returns Hex-encoded payload ready for submitInput
  */
-export function buildSubmitInputPayload(fields: DataFieldInput[]): Hex {
-  const encodedFields = encodeDataFields(fields);
+export function buildSubmitInputPayload(fields: DataFieldInput[], idSalt?: Hex): Hex {
+  const encodedFields = encodeDataFields(fields, idSalt);
 
   // Encode as tuple array: (bytes32 id, uint8 fType, bytes data)[]
   return encodeAbiParameters(
@@ -172,7 +175,8 @@ export interface InputJsonFile {
  */
 export function buildPayloadFromInputJson(
   inputJson: InputJsonFile,
-  fieldTypes: Record<string, FieldType>
+  fieldTypes: Record<string, FieldType>,
+  idSalt?: Hex
 ): Hex {
   const fields: DataFieldInput[] = Object.entries(inputJson.values).map(
     ([name, value]) => {
@@ -184,7 +188,7 @@ export function buildPayloadFromInputJson(
     }
   );
 
-  return buildSubmitInputPayload(fields);
+  return buildSubmitInputPayload(fields, idSalt);
 }
 
 /**
@@ -202,7 +206,8 @@ export function buildPayloadFromInputJson(
  */
 export function buildPayloadFromObject(
   data: Record<string, unknown>,
-  fieldTypes: Record<string, FieldType>
+  fieldTypes: Record<string, FieldType>,
+  idSalt?: Hex
 ): Hex {
   const fields: DataFieldInput[] = Object.entries(data).map(([name, value]) => {
     const type = fieldTypes[name];
@@ -211,14 +216,15 @@ export function buildPayloadFromObject(
     }
     return { name, type, value: value as string | bigint | boolean | Address };
   });
-  return buildSubmitInputPayload(fields);
+  return buildSubmitInputPayload(fields, idSalt);
 }
 
 /**
  * Build payload for a specific input using the agreement JSON as the schema.
  * This is the most convenient way to build payloads - just pass a plain object!
  * 
- * @param agreement - The agreement JSON definition (provides field types)
+ * @param agreement - The agreement JSON definition (provides field types, and
+ *   the name salt if its privacy section has one)
  * @param inputId - The input identifier (e.g., "grantorData")
  * @param data - Plain object with field values; optional fields may be omitted
  * @returns Hex-encoded payload ready for submitInput
@@ -237,5 +243,5 @@ export function buildInputPayload(
   data: Record<string, unknown>
 ): Hex {
   const fieldTypes = getInputFieldTypes(agreement, inputId);
-  return buildPayloadFromObject(data, fieldTypes);
+  return buildPayloadFromObject(data, fieldTypes, agreementIdSalt(agreement));
 }

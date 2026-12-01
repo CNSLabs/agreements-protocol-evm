@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: Apache-2.0
 
 import { describe, it, expect, beforeAll } from "@jest/globals";
-import { keccak256, stringToHex, decodeAbiParameters } from "viem";
+import { keccak256, stringToHex, concat, decodeAbiParameters, Hex } from "viem";
 import * as fs from "fs";
 import * as path from "path";
 import {
@@ -89,5 +89,40 @@ describe("payload-builder", () => {
     expect(fields).toHaveLength(6);
     expect(fields.some((field) => field.id === keccak256(stringToHex("optionalComment")))).toBe(false);
     expect(fields.some((field) => field.id === keccak256(stringToHex("optionalScore")))).toBe(false);
+  });
+  it("builds payloads with salted field IDs for an agreement with a name salt", () => {
+    const salt = "0x5a17000000000000000000000000000000000000000000000000000000000001" as Hex;
+    const saltedId = (name: string) => keccak256(concat([salt, stringToHex(name)]));
+    const agreement: AgreementJson = {
+      ...JSON.parse(JSON.stringify(validationTestJson)),
+      privacy: { contents: "fingerprint", idSalt: salt },
+    };
+    const payload = buildInputPayload(agreement, "submitValidation", {
+      uintMin: 10n,
+      uintMax: 50n,
+      uintMinMax: 50n,
+      stringMinLength: "0xfingerprint",
+      stringMaxLength: "0xfingerprint",
+      stringMinMaxLength: "0xfingerprint",
+    });
+    const [fields] = decodeAbiParameters(
+      [
+        {
+          type: "tuple[]",
+          components: [
+            { name: "id", type: "bytes32" },
+            { name: "fType", type: "uint8" },
+            { name: "data", type: "bytes" },
+          ],
+        },
+      ],
+      payload
+    );
+    expect(fields.map((field) => field.id)).toEqual(
+      ["uintMin", "uintMax", "uintMinMax", "stringMinLength", "stringMaxLength", "stringMinMaxLength"].map(saltedId)
+    );
+    expect(buildSubmitInputPayload([stringField("name", "Alice")], salt)).not.toBe(
+      buildSubmitInputPayload([stringField("name", "Alice")])
+    );
   });
 });

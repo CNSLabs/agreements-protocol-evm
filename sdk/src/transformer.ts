@@ -7,7 +7,7 @@
  * the AgreementEngine.createAgreement() contract function.
  */
 
-import { keccak256, stringToHex, encodeAbiParameters, encodeFunctionData, Hex, Address, isAddress } from "viem";
+import { keccak256, stringToHex, concat, encodeAbiParameters, encodeFunctionData, Hex, Address, isAddress } from "viem";
 import {
   AgreementJson,
   AgreementVariableType,
@@ -28,6 +28,9 @@ import {
   type InputCheck,
 } from "./types.js";
 import { encodeFieldValue } from "./payload-builder.js";
+import { agreementIdSalt, assertIdSalt, readAgreementPrivacy, type TransformPrivacyOptions } from "./privacy.js";
+
+export type { TransformPrivacyOptions } from "./privacy.js";
 
 const ZERO_BYTES32 =
   "0x0000000000000000000000000000000000000000000000000000000000000000" as Hex;
@@ -38,6 +41,18 @@ const ZERO_BYTES32 =
  * engine refuses an agreement that declares a field or stored variable with it.
  */
 const BLOCK_TIME_FIELD_NAME = "block.timestamp";
+
+/**
+ * The bytes32 ID of a state, input or field name: keccak256(name), or
+ * keccak256(idSalt ‖ name) for an agreement with a name salt.
+ */
+function nameToBytes32(name: string, idSalt?: Hex): Hex {
+  if (idSalt === undefined) {
+    return keccak256(stringToHex(name)) as Hex;
+  }
+  assertIdSalt(idSalt);
+  return keccak256(concat([idSalt, stringToHex(name)])) as Hex;
+}
 
 /**
  * Supported value types for initialization variables
@@ -67,13 +82,15 @@ export function transformAgreementToOnChainParams(
   initValues?: Record<string, InitValue>
 ): CreateAgreementParams {
   const execution = agreement.execution;
+  const privacy = readAgreementPrivacy(agreement);
+  const idSalt = privacy.idSalt;
 
   // 1. Generate docUri and docHash
   const uri = docUri ?? `ipfs://agreement/${agreement.metadata.id}`;
   const docHash = keccak256(stringToHex(JSON.stringify(agreement)));
 
   // 2. Get initial state
-  const initialState = keccak256(stringToHex(execution.initialize.initialState));
+  const initialState = stateToBytes32(execution.initialize.initialState, idSalt);
 
   // 3. Determine required initialization variables from initialize.data
   const requiredInitVars = getRequiredInitVars(
@@ -102,18 +119,19 @@ export function transformAgreementToOnChainParams(
 
   // 5. Build initVars array for contract
   assertCheckedValuesAreWholeNumbers(execution.inputs, requiredInitVars, initValues || {});
-  const initVars = buildInitVars(requiredInitVars, initValues || {});
+  const initVars = buildInitVars(requiredInitVars, initValues || {}, idSalt);
 
   // 6. Transform inputs to InputDefs (all inputs treated uniformly now)
   const inputDefs = transformInputs(
     execution.inputs,
     agreement.variables,
-    requiredInitVars.map((v) => v.name)
+    requiredInitVars.map((v) => v.name),
+    privacy
   );
   assertStoredDatesArePlausible(execution.inputs, initValues || {});
 
   // 7. Transform transitions
-  const transitions = transformTransitions(execution.transitions);
+  const transitions = transformTransitions(execution.transitions, idSalt);
 
   // 8. Transform actions (optional)
   const actions = transformActions(
@@ -163,12 +181,13 @@ export function getRequiredInitVars(
  */
 export function buildInitVars(
   varInfos: InitVarInfo[],
-  values: Record<string, InitValue>
+  values: Record<string, InitValue>,
+  idSalt?: Hex
 ): DataField[] {
   return varInfos.map((varInfo) => {
     const fieldType = mapVariableTypeToFieldType(varInfo.type);
     return {
-      id: fieldToBytes32(varInfo.name),
+      id: fieldToBytes32(varInfo.name, idSalt),
       fType: fieldType,
       data: encodeFieldValue(fieldType, values[varInfo.name]),
     };
@@ -182,12 +201,17 @@ export function buildInitVars(
  * @param storedVariables - Names of the variables the agreement stores at
  *   creation (those in `execution.initialize.data`). Needed only when an input
  *   has a `time` bound that names a variable.
+ * @param privacy - The agreement's name salt and whether its contents are
+ *   private, from `readAgreementPrivacy`. Without it, IDs are the hash of the
+ *   name and every length limit goes on chain.
  */
 export function transformInputs(
   inputs: AgreementJson["execution"]["inputs"],
   variables: AgreementJson["variables"],
-  storedVariables?: Iterable<string>
+  storedVariables?: Iterable<string>,
+  privacy: TransformPrivacyOptions = {}
 ): InputDef[] {
+  const idSalt = privacy.idSalt;
   const stored = storedVariables === undefined ? undefined : new Set(storedVariables);
   // A variable an input stores can be compared against as well as one stored at creation.
   const storedByInputs = new Set<string>();
@@ -198,7 +222,7 @@ export function transformInputs(
   for (const [inputKey, inputDef] of Object.entries(inputs)) {
     const checked = variablesNamedInChecks(inputDef);
     for (const key of storedFieldKeys(inputKey, inputDef)) {
-      const fieldMeta = resolveInputFieldMetadata(key, (inputDef.data || {})[key], variables);
+      const fieldMeta = resolveInputFieldMetadata(key, (inputDef.data || {})[key], variables, idSalt);
       const name = fieldMeta.name;
       // A stored value takes the type of the field that wrote it. A field of
       // another type under the same name would make every later check on that
@@ -226,7 +250,7 @@ export function transformInputs(
   }
 
   return Object.entries(inputs).map(([inputKey, inputDef]) => {
-    const id = keccak256(stringToHex(inputKey)) as Hex;
+    const id = inputToBytes32(inputKey, idSalt);
 
     // Build fields from the input's data object
     const fields: InputFieldDef[] = [];
@@ -234,7 +258,7 @@ export function transformInputs(
     
     const storeKeys = new Set(storedFieldKeys(inputKey, inputDef));
     for (const [fieldKey, fieldRef] of Object.entries(inputDef.data || {})) {
-      const fieldMeta = resolveInputFieldMetadata(fieldKey, fieldRef, variables);
+      const fieldMeta = resolveInputFieldMetadata(fieldKey, fieldRef, variables, idSalt);
       if (storeKeys.has(fieldKey)) {
         if (!fieldMeta.required) {
           throw new Error(
@@ -248,7 +272,14 @@ export function transformInputs(
       const varDef = varName ? variables[varName] : null;
 
       // Get validation from variable definition or inline definition
-      const validation = varDef?.validation ?? getInlineValidation(fieldRef);
+      const declaredValidation = varDef?.validation ?? getInlineValidation(fieldRef);
+      // A private agreement's STRING values go on chain as fingerprints, so
+      // the chain would measure the fingerprint, not the text. Their length
+      // limits are checked off chain, when the value is prepared.
+      const validation =
+        privacy.privateContents && fieldMeta.fType === FieldType.STRING && declaredValidation
+          ? withoutLengthLimits(declaredValidation)
+          : declaredValidation;
 
       fields.push({
         fieldId: fieldMeta.fieldId,
@@ -260,11 +291,13 @@ export function transformInputs(
       // Generate conditions from validation rules
       if (validation) {
         // Create a temporary variable definition for inline validations
-        const effectiveVarDef: AgreementVariable = varDef || {
-          type: getInlineVariableType(fieldRef) as AgreementVariableType,
-          name: varName || fieldKey,
-          validation,
-        };
+        const effectiveVarDef: AgreementVariable = varDef
+          ? { ...varDef, validation }
+          : {
+              type: getInlineVariableType(fieldRef) as AgreementVariableType,
+              name: varName || fieldKey,
+              validation,
+            };
         const validationConditions = generateConditionsFromValidation(
           fieldMeta.fieldId,
           fieldMeta.fType,
@@ -274,9 +307,9 @@ export function transformInputs(
       }
     }
 
-    conditions.push(...buildIssuerConditions(inputDef.issuer, variables));
-    conditions.push(...buildTimeConditions(inputKey, inputDef.time, variables, stored));
-    conditions.push(...buildCheckConditions(inputKey, inputDef, variables, stored, storedByInputs, firstStoredByInputs));
+    conditions.push(...buildIssuerConditions(inputDef.issuer, variables, idSalt));
+    conditions.push(...buildTimeConditions(inputKey, inputDef.time, variables, stored, idSalt));
+    conditions.push(...buildCheckConditions(inputKey, inputDef, variables, stored, storedByInputs, firstStoredByInputs, idSalt));
 
     return {
       id,
@@ -288,10 +321,21 @@ export function transformInputs(
 }
 
 /**
+ * A copy of a field's validation without its length limits.
+ */
+function withoutLengthLimits(
+  validation: NonNullable<AgreementVariable["validation"]>
+): AgreementVariable["validation"] {
+  const { minLength: _minLength, maxLength: _maxLength, ...rest } = validation;
+  return rest;
+}
+
+/**
  * Transform execution.transitions[] into Transition[] array
  */
 export function transformTransitions(
-  transitions: AgreementJson["execution"]["transitions"]
+  transitions: AgreementJson["execution"]["transitions"],
+  idSalt?: Hex
 ): Transition[] {
   return transitions.map((t) => {
     // The condition references an input via conditions[].input
@@ -304,9 +348,9 @@ export function transformTransitions(
     }
 
     return {
-      fromState: keccak256(stringToHex(t.from)) as Hex,
-      toState: keccak256(stringToHex(t.to)) as Hex,
-      inputId: keccak256(stringToHex(inputName)) as Hex,
+      fromState: stateToBytes32(t.from, idSalt),
+      toState: stateToBytes32(t.to, idSalt),
+      inputId: inputToBytes32(inputName, idSalt),
     };
   });
 }
@@ -375,8 +419,9 @@ export function getInputFieldMetadata(
   }
 
   const storeKeys = new Set(storedFieldKeys(inputId, input));
+  const idSalt = agreementIdSalt(agreement);
   return Object.entries(input.data || {}).map(([fieldKey, fieldRef]) => {
-    const metadata = resolveInputFieldMetadata(fieldKey, fieldRef, agreement.variables);
+    const metadata = resolveInputFieldMetadata(fieldKey, fieldRef, agreement.variables, idSalt);
     return storeKeys.has(fieldKey) ? { ...metadata, persist: true } : metadata;
   });
 }
@@ -415,7 +460,8 @@ function shouldPersist(
 function resolveInputFieldMetadata(
   fieldKey: string,
   fieldRef: unknown,
-  variables: AgreementJson["variables"]
+  variables: AgreementJson["variables"],
+  idSalt?: Hex
 ): InputFieldMetadata {
   const varName = extractVariableName(fieldRef);
   if ((varName || fieldKey) === BLOCK_TIME_FIELD_NAME) {
@@ -430,7 +476,7 @@ function resolveInputFieldMetadata(
 
   return {
     name: varName || fieldKey,
-    fieldId: keccak256(stringToHex(varName || fieldKey)) as Hex,
+    fieldId: fieldToBytes32(varName || fieldKey, idSalt),
     fType: mapVariableTypeToFieldType(varType),
     required: validation?.required ?? true,
     persist: shouldPersist(varDef),
@@ -439,7 +485,8 @@ function resolveInputFieldMetadata(
 
 function buildIssuerConditions(
   issuer: AgreementJson["execution"]["inputs"][string]["issuer"],
-  variables: AgreementJson["variables"]
+  variables: AgreementJson["variables"],
+  idSalt?: Hex
 ): Condition[] {
   if (!issuer) {
     return [];
@@ -465,7 +512,7 @@ function buildIssuerConditions(
           `Issuer variable '${issuerVar}' must be type 'address', received '${issuerVarDef.type}'`
         );
       }
-      allowedVarFieldIds.push(fieldToBytes32(issuerVar));
+      allowedVarFieldIds.push(fieldToBytes32(issuerVar, idSalt));
       continue;
     }
 
@@ -603,7 +650,8 @@ function buildTimeConditions(
   inputKey: string,
   time: InputTimeWindow | undefined,
   variables: AgreementJson["variables"],
-  storedVariables: Set<string> | undefined
+  storedVariables: Set<string> | undefined,
+  idSalt?: Hex
 ): Condition[] {
   if (time === undefined) {
     return [];
@@ -619,6 +667,7 @@ function buildTimeConditions(
     );
   }
 
+  // The block-time field's ID is fixed by the contract, salt or no salt.
   const fieldId = fieldToBytes32(BLOCK_TIME_FIELD_NAME);
   const conditions: Condition[] = [];
   const fixed: { notBefore?: bigint; before?: bigint } = {};
@@ -677,7 +726,7 @@ function buildTimeConditions(
     conditions.push({
       op: TIME_BOUNDS[bound].stored,
       fieldId,
-      bytesArg: fieldToBytes32(varName),
+      bytesArg: fieldToBytes32(varName, idSalt),
     });
   }
 
@@ -807,7 +856,8 @@ function buildCheckConditions(
   variables: AgreementJson["variables"],
   storedAtCreation: Set<string> | undefined,
   storedByInputs: Set<string>,
-  firstStoredByInputs: Set<string>
+  firstStoredByInputs: Set<string>,
+  idSalt?: Hex
 ): Condition[] {
   const checks = inputDef.checks;
   if (checks === undefined) {
@@ -834,7 +884,7 @@ function buildCheckConditions(
     if (typeof check.field !== "string" || !own(data, check.field)) {
       throw new Error(`${where}: '${String(check.field)}' is not a field of this input`);
     }
-    const fieldMeta = resolveInputFieldMetadata(check.field, data[check.field], variables);
+    const fieldMeta = resolveInputFieldMetadata(check.field, data[check.field], variables, idSalt);
     if (fieldMeta.fType !== FieldType.UINT256) {
       throw new Error(`${where}: field '${check.field}' must be type 'uint256'`);
     }
@@ -905,30 +955,34 @@ function buildCheckConditions(
     return {
       op: ops.stored,
       fieldId: fieldMeta.fieldId,
-      bytesArg: encodeAbiParameters([{ type: "bytes32" }, { type: "int256" }], [fieldToBytes32(varName), hasMinus ? -amount : amount]) as Hex,
+      bytesArg: encodeAbiParameters([{ type: "bytes32" }, { type: "int256" }], [fieldToBytes32(varName, idSalt), hasMinus ? -amount : amount]) as Hex,
     };
   });
 }
 
 /**
- * Convert a state name to its bytes32 representation
+ * Convert a state name to its bytes32 representation: keccak256(name), or
+ * keccak256(idSalt ‖ name) for an agreement whose privacy section has a salt.
  */
-export function stateToBytes32(stateName: string): Hex {
-  return keccak256(stringToHex(stateName)) as Hex;
+export function stateToBytes32(stateName: string, idSalt?: Hex): Hex {
+  return nameToBytes32(stateName, idSalt);
 }
 
 /**
- * Convert an input name to its bytes32 representation
+ * Convert an input name to its bytes32 representation: keccak256(name), or
+ * keccak256(idSalt ‖ name) for an agreement whose privacy section has a salt.
  */
-export function inputToBytes32(inputName: string): Hex {
-  return keccak256(stringToHex(inputName)) as Hex;
+export function inputToBytes32(inputName: string, idSalt?: Hex): Hex {
+  return nameToBytes32(inputName, idSalt);
 }
 
 /**
- * Convert a field name to its bytes32 representation
+ * Convert a field name to its bytes32 representation: keccak256(name), or
+ * keccak256(idSalt ‖ name) for an agreement whose privacy section has a salt.
+ * The block-time field keeps the ID the contract fixes for it.
  */
-export function fieldToBytes32(fieldName: string): Hex {
-  return keccak256(stringToHex(fieldName)) as Hex;
+export function fieldToBytes32(fieldName: string, idSalt?: Hex): Hex {
+  return nameToBytes32(fieldName, fieldName === BLOCK_TIME_FIELD_NAME ? undefined : idSalt);
 }
 
 // ============================================================================
@@ -992,6 +1046,7 @@ export function transformActions(
   agreement: AgreementJson,
   initValues: Record<string, InitValue>
 ): ActionInit[] {
+  const idSalt = agreementIdSalt(agreement);
   return actions.map((a) => {
     if (a.call.type !== "evmCall") {
       throw new Error(`Unsupported action call type: ${(a.call as any).type}`);
@@ -1036,8 +1091,8 @@ export function transformActions(
     }) as Hex;
 
     return {
-      fromState: stateToBytes32(a.when.from),
-      inputId: inputToBytes32(a.when.input),
+      fromState: stateToBytes32(a.when.from, idSalt),
+      inputId: inputToBytes32(a.when.input, idSalt),
       target,
       value,
       data,

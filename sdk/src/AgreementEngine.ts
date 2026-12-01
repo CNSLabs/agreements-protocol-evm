@@ -13,6 +13,7 @@ import { readContractResult, executeTransaction } from "./transactions.js";
 import { OnChainAgreement, AgreementJson } from "./types.js";
 import { buildInputPayload, inputToBytes32 } from "./payload-builder.js";
 import { stateToBytes32 } from "./transformer.js";
+import { agreementIdSalt } from "./privacy.js";
 import { withSdkSpan } from "./telemetry.js";
 import { AgreementEngineABI } from "./generated/AgreementEngineAbi.js";
 
@@ -156,8 +157,9 @@ export class AgreementEngine {
         if (agreementJson) {
           // Look up state name by comparing bytes32 values
           const states = Object.keys(agreementJson.execution.states);
+          const idSalt = agreementIdSalt(agreementJson);
           for (const stateName of states) {
-            if (stateToBytes32(stateName).toLowerCase() === stateHex.toLowerCase()) {
+            if (stateToBytes32(stateName, idSalt).toLowerCase() === stateHex.toLowerCase()) {
               return stateName;
             }
           }
@@ -284,7 +286,7 @@ export class AgreementEngine {
 
         // Build payload using payload-builder
         const payload = buildInputPayload(agreement, inputId, data);
-        const inputIdBytes32 = inputToBytes32(inputId);
+        const inputIdBytes32 = inputToBytes32(inputId, agreementIdSalt(agreement));
 
         // Build the write contract request
         const request: WriteContractParameters = {
@@ -401,7 +403,7 @@ export class AgreementEngine {
 
     // Build the payload
     const payload = buildInputPayload(agreement, inputId, data);
-    const inputIdBytes32 = inputToBytes32(inputId);
+    const inputIdBytes32 = inputToBytes32(inputId, agreementIdSalt(agreement));
 
     // Get chain ID
     const chainId = await this.publicClient.getChainId();
@@ -522,7 +524,7 @@ export class AgreementEngine {
 
         // Build payload (must match what was signed)
         const payload = buildInputPayload(agreement, inputId, data);
-        const inputIdBytes32 = inputToBytes32(inputId);
+        const inputIdBytes32 = inputToBytes32(inputId, agreementIdSalt(agreement));
 
         // Build the write contract request
         const request: WriteContractParameters = {
