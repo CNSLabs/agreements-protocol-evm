@@ -383,6 +383,19 @@ export interface AgreementExecution {
 }
 
 /**
+ * An agreement's privacy section. An agreement that has it keeps its contents
+ * private: each STRING value goes on chain as a salted fingerprint, made and
+ * kept readable by the service that prepares it, and length limits on its
+ * STRING fields are checked off chain. `idSalt` is written by that preparation
+ * before the creator signs, and makes every state, input and field ID
+ * keccak256(idSalt ‖ name) instead of keccak256(name).
+ */
+export interface AgreementPrivacy {
+  contents: "fingerprint";
+  idSalt?: Hex;
+}
+
+/**
  * Complete agreement JSON structure
  */
 export interface AgreementJson {
@@ -391,6 +404,7 @@ export interface AgreementJson {
   contracts?: Record<string, ContractReference>;
   content: AgreementContent;
   execution: AgreementExecution;
+  privacy?: AgreementPrivacy;
 }
 
 /**

@@ -2,6 +2,34 @@
 
 All notable changes to `@shodai-network/agreements-protocol-evm` are recorded here.
 
+## Unreleased
+
+### Private agreements
+
+An agreement opts in to private contents with a top-level `privacy` section,
+`{ "contents": "fingerprint" }`. The service that prepares it for signing puts
+each of its STRING values on chain as a salted fingerprint, and writes a random
+32-byte `idSalt` into the section before the creator signs. No contract
+changes; the names exported from the package root are unchanged.
+
+- **Opaque names.** With `privacy.idSalt`, every state, input and field ID is
+  `keccak256(idSalt ‖ name)` instead of `keccak256(name)`, except the
+  block-time field, whose ID the contract fixes. The functions that receive the
+  agreement JSON read the salt from it: `transformAgreementToOnChainParams`,
+  `buildInputPayload`, `getInputFieldMetadata`, `transformActions` and the
+  `AgreementEngine` methods. `stateToBytes32`, `inputToBytes32`,
+  `fieldToBytes32`, `buildInitVars`, `transformTransitions`,
+  `encodeDataField(s)`, `buildSubmitInputPayload`, `buildPayloadFromObject` and
+  `buildPayloadFromInputJson` take it as an optional last argument, and
+  `transformInputs` takes the agreement's privacy options. Without a salt, IDs
+  and deploy parameters are byte-identical to 0.2.0-rc.2.
+- **Length limits off chain.** For a private agreement, `minLength` and
+  `maxLength` on STRING fields produce no on-chain condition, since the chain
+  would measure the fingerprint. The service checks them when it prepares the
+  value.
+- A malformed `privacy` section, or an `idSalt` that is not 32 bytes of hex, is
+  refused when the agreement is transformed.
+
 ## 0.2.0
 
 The client for the V1.1 contracts. It does not work against V1.0 deployments:

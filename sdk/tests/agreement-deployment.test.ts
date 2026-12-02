@@ -8,7 +8,7 @@
  */
 
 import { describe, it, expect, beforeAll } from "@jest/globals";
-import { keccak256, stringToHex, encodeAbiParameters, encodeFunctionData, getFunctionSelector, Address } from "viem";
+import { keccak256, stringToHex, concat, decodeAbiParameters, encodeAbiParameters, encodeFunctionData, getFunctionSelector, Address, Hex } from "viem";
 import * as fs from "fs";
 import * as path from "path";
 import {
@@ -26,6 +26,7 @@ import {
   transformActions,
 } from "../src/transformer";
 import { AgreementJson, FieldType, Op } from "../src/types";
+import { agreementIdSalt, readAgreementPrivacy } from "../src/privacy";
 import { AgreementFactoryABI } from "../src/generated/AgreementFactoryAbi.js";
 
 const AGREEMENT_FACTORY_ABI = AgreementFactoryABI;
@@ -885,6 +886,243 @@ describe("Agreement Deployment from JSON", () => {
       expect(txRequest.to).toBe(factoryAddress);
       expect(txRequest.data.startsWith("0x")).toBe(true);
       expect(txRequest.data.length).toBeGreaterThan(10);
+    });
+  });
+});
+
+// ============================================================================
+// Private agreements. With a name salt in the privacy section, every state,
+// input and field ID is keccak256(salt ‖ name), except the block-time field,
+// whose ID the contract fixes. Without a salt, IDs and deploy parameters are
+// exactly as before. A private agreement's STRING length limits stay off the
+// chain, since its STRING values go on chain as fingerprints.
+// ============================================================================
+
+const SALT = "0x5a17000000000000000000000000000000000000000000000000000000000001" as Hex;
+const OTHER_SALT = "0x5a17000000000000000000000000000000000000000000000000000000000002" as Hex;
+const BLOCK_TIME = keccak256(stringToHex("block.timestamp")) as Hex;
+const plainId = (name: string) => keccak256(stringToHex(name)) as Hex;
+const saltedId = (name: string, salt: Hex = SALT) => keccak256(concat([salt, stringToHex(name)])) as Hex;
+
+/**
+ * keccak256 of each fixture's deploy parameters, serialized, as the SDK built them
+ * before name salts existed (0.2.0-rc.2, 0a31c93), with docUri "ipfs://fixed".
+ */
+const UNSALTED_PARAMS_HASH: Record<string, string> = {
+  "grant-simple": "0x0dadb915c613adc88ed7a8072d57c91700404a56b5381fb82d6d6bfaa3771bca",
+  "delivery-deadline": "0x077562a35f2c7d26fcd43f5ff996e2fc9b716adef53151dfa2800ef6750a1587",
+  "counted-milestones": "0xe4a59804bff5cdeb2f7a98bff2e2a9cb718df79570f82a415866d192df8a1ebd",
+  "validation-test": "0x580dbfd50ca6f1c4a0731405f86de425f5140a9463523260cb4560abbc4c170a",
+};
+
+const FIXTURES: Record<string, Record<string, unknown>> = {
+  "grant-simple": {
+    grantorEthAddress: "0x1111111111111111111111111111111111111111",
+    recipientEthAddress: "0x2222222222222222222222222222222222222222",
+  },
+  "delivery-deadline": {
+    supplier: "0x1111111111111111111111111111111111111111",
+    buyer: "0x2222222222222222222222222222222222222222",
+    dueDate: "1800000000",
+  },
+  "counted-milestones": {
+    grantee: "0x1111111111111111111111111111111111111111",
+    reviewer: "0x2222222222222222222222222222222222222222",
+    milestoneCount: "3",
+    currentMilestone: "1",
+  },
+  "validation-test": {
+    testAddress: "0x1111111111111111111111111111111111111111",
+  },
+};
+
+function loadFixture(name: string): AgreementJson {
+  const file = path.resolve(__dirname, `../../agreements/${name}/unwrapped/${name}.json`);
+  return JSON.parse(fs.readFileSync(file, "utf-8"));
+}
+
+function privateCopy(agreement: AgreementJson, idSalt?: Hex): AgreementJson {
+  const copy: AgreementJson = JSON.parse(JSON.stringify(agreement));
+  copy.privacy = idSalt ? { contents: "fingerprint", idSalt } : { contents: "fingerprint" };
+  return copy;
+}
+
+/** Every state, input, variable and input field name in a template. */
+function templateNames(agreement: AgreementJson): string[] {
+  const names = new Set<string>([
+    agreement.execution.initialize.initialState,
+    ...Object.keys(agreement.execution.states),
+    ...Object.keys(agreement.execution.inputs),
+    ...Object.keys(agreement.variables),
+  ]);
+  for (const input of Object.values(agreement.execution.inputs)) {
+    for (const key of Object.keys(input.data || {})) names.add(key);
+  }
+  return [...names];
+}
+
+describe("Private agreements: name salts and length limits", () => {
+  const agreements: Record<string, AgreementJson> = {};
+
+  beforeAll(() => {
+    for (const name of Object.keys(FIXTURES)) agreements[name] = loadFixture(name);
+  });
+
+  describe("the privacy section", () => {
+    it("an agreement without one is not private and has no salt", () => {
+      expect(readAgreementPrivacy(agreements["grant-simple"])).toEqual({});
+      expect(agreementIdSalt(agreements["grant-simple"])).toBeUndefined();
+    });
+
+    it("an opted-in agreement is private, with its salt once prepared", () => {
+      expect(readAgreementPrivacy(privateCopy(agreements["grant-simple"]))).toEqual({
+        idSalt: undefined,
+        privateContents: true,
+      });
+      expect(agreementIdSalt(privateCopy(agreements["grant-simple"], SALT))).toBe(SALT);
+    });
+
+    it("refuses a malformed section or salt", () => {
+      const withPrivacy = (privacy: unknown) => {
+        const copy: AgreementJson = JSON.parse(JSON.stringify(agreements["grant-simple"]));
+        (copy as unknown as { privacy: unknown }).privacy = privacy;
+        return copy;
+      };
+      expect(() => readAgreementPrivacy(withPrivacy("fingerprint"))).toThrow(/must be an object/);
+      expect(() => readAgreementPrivacy(withPrivacy({ contents: "encrypt" }))).toThrow(/must be "fingerprint"/);
+      expect(() => readAgreementPrivacy(withPrivacy({ contents: "fingerprint", other: 1 }))).toThrow(/unknown key 'other'/);
+      expect(() => readAgreementPrivacy(withPrivacy({ contents: "fingerprint", idSalt: "0x1234" }))).toThrow(/32 bytes/);
+      expect(() => stateToBytes32("ACTIVE", "0x1234" as Hex)).toThrow(/32 bytes/);
+    });
+  });
+
+  describe("an agreement without a salt", () => {
+    it("keeps IDs that are the hash of the name", () => {
+      expect(stateToBytes32("ACTIVE")).toBe(plainId("ACTIVE"));
+      expect(inputToBytes32("submit")).toBe(plainId("submit"));
+      expect(fieldToBytes32("amount")).toBe(plainId("amount"));
+      expect(stateToBytes32("ACTIVE", undefined)).toBe(plainId("ACTIVE"));
+    });
+
+    it.each(Object.keys(FIXTURES))("deploys %s with exactly the parameters it had before", (name) => {
+      const agreement = agreements[name];
+      const params = transformAgreementToOnChainParams(agreement, "ipfs://fixed", FIXTURES[name] as any);
+      const serialized = JSON.stringify(params, (_key, value) => (typeof value === "bigint" ? value.toString() : value));
+      expect(keccak256(stringToHex(serialized))).toBe(UNSALTED_PARAMS_HASH[name]);
+      // Every state and input ID is the plain hash; no salted ID appears.
+      expect(params.initialState).toBe(plainId(agreement.execution.initialize.initialState));
+      for (const name of Object.keys(agreement.execution.inputs)) {
+        expect(params.inputDefs.some((def) => def.id === plainId(name))).toBe(true);
+      }
+      for (const name of templateNames(agreement)) {
+        expect(serialized.toLowerCase()).not.toContain(saltedId(name).slice(2).toLowerCase());
+      }
+    });
+  });
+
+  describe("an agreement with a salt", () => {
+    it.each(Object.keys(FIXTURES))("puts no ID on chain that is the hash of a name in %s", (name) => {
+      const agreement = privateCopy(agreements[name], SALT);
+      const params = transformAgreementToOnChainParams(agreement, "ipfs://fixed", FIXTURES[name] as any);
+      const serialized = JSON.stringify(params, (_key, value) => (typeof value === "bigint" ? value.toString() : value))
+        .toLowerCase();
+      for (const templateName of templateNames(agreement)) {
+        expect(serialized).not.toContain(plainId(templateName).slice(2).toLowerCase());
+      }
+    });
+
+    it("derives every state, input and field ID from the salt and the name", () => {
+      const agreement = privateCopy(agreements["grant-simple"], SALT);
+      const params = transformAgreementToOnChainParams(agreement, "ipfs://fixed", FIXTURES["grant-simple"] as any);
+      expect(params.initialState).toBe(saltedId(agreement.execution.initialize.initialState));
+      expect(params.initVars.map((v) => v.id)).toEqual(
+        Object.values(agreement.execution.initialize.data || {}).map((ref) =>
+          saltedId(String(ref).match(/\$\{variables\.(\w+)/)![1])
+        )
+      );
+      expect(params.transitions).toEqual(
+        agreement.execution.transitions.map((t) => ({
+          fromState: saltedId(t.from),
+          toState: saltedId(t.to),
+          inputId: saltedId(t.conditions![0].input),
+        }))
+      );
+      for (const [inputName, input] of Object.entries(agreement.execution.inputs)) {
+        const def = params.inputDefs.find((d) => d.id === saltedId(inputName));
+        expect(def).toBeDefined();
+        const expectedFieldIds = getInputFieldMetadata(agreement, inputName).map((field) => field.fieldId);
+        expect(def!.fields.map((field) => field.fieldId)).toEqual(expectedFieldIds);
+        for (const key of Object.keys(input.data || {})) {
+          const varName = String((input.data || {})[key]).match(/\$\{variables\.(\w+)/)?.[1] ?? key;
+          expect(expectedFieldIds).toContain(saltedId(varName));
+        }
+      }
+    });
+
+    it("keeps the block-time field's fixed ID and salts the stored date it compares with", () => {
+      const agreement = privateCopy(agreements["delivery-deadline"], SALT);
+      const params = transformAgreementToOnChainParams(agreement, undefined, FIXTURES["delivery-deadline"] as any);
+      const deliver = params.inputDefs.find((def) => def.id === saltedId("deliver"))!;
+      expect(deliver.conditions.filter((c) => c.fieldId === BLOCK_TIME)).toEqual([
+        { op: Op.UINT_LT_VAR, fieldId: BLOCK_TIME, bytesArg: saltedId("dueDate") },
+      ]);
+      expect(fieldToBytes32("block.timestamp", SALT)).toBe(BLOCK_TIME);
+    });
+
+    it("salts the stored variables a check compares with", () => {
+      const agreement = privateCopy(agreements["counted-milestones"], SALT);
+      const params = transformAgreementToOnChainParams(agreement, undefined, FIXTURES["counted-milestones"] as any);
+      const submitWork = params.inputDefs.find((def) => def.id === saltedId("submitWork"))!;
+      const check = submitWork.conditions.at(-1)!;
+      expect(check.op).toBe(Op.UINT_EQ_VAR_OFFSET);
+      expect(check.fieldId).toBe(saltedId("milestone"));
+      const [variableId, offset] = decodeAbiParameters([{ type: "bytes32" }, { type: "int256" }], check.bytesArg);
+      expect(variableId).toBe(saltedId("currentMilestone"));
+      expect(offset).toBe(0n);
+    });
+
+    it("gives different salts different IDs, and the docHash covers the salt", () => {
+      const one = transformAgreementToOnChainParams(
+        privateCopy(agreements["grant-simple"], SALT), "ipfs://fixed", FIXTURES["grant-simple"] as any);
+      const two = transformAgreementToOnChainParams(
+        privateCopy(agreements["grant-simple"], OTHER_SALT), "ipfs://fixed", FIXTURES["grant-simple"] as any);
+      expect(one.initialState).not.toBe(two.initialState);
+      expect(one.docHash).not.toBe(two.docHash);
+    });
+
+    it("the helpers that take a bare name take the salt", () => {
+      const agreement = privateCopy(agreements["grant-simple"], SALT);
+      const params = transformAgreementToOnChainParams(agreement, undefined, FIXTURES["grant-simple"] as any);
+      const inputs = transformInputs(agreement.execution.inputs, agreement.variables,
+        Object.keys(FIXTURES["grant-simple"]), readAgreementPrivacy(agreement));
+      expect(inputs).toEqual(params.inputDefs);
+      expect(transformTransitions(agreement.execution.transitions, SALT)).toEqual(params.transitions);
+    });
+
+  });
+
+  describe("length limits", () => {
+    const lengthOps = [Op.STRING_MIN_LENGTH, Op.STRING_MAX_LENGTH];
+    const lengthConditions = (agreement: AgreementJson) =>
+      transformAgreementToOnChainParams(agreement, undefined, FIXTURES["validation-test"] as any)
+        .inputDefs.flatMap((def) => def.conditions)
+        .filter((condition) => lengthOps.includes(condition.op));
+
+    it("go on chain for an agreement that is not private", () => {
+      expect(lengthConditions(agreements["validation-test"]).length).toBeGreaterThan(0);
+    });
+
+    it("stay off the chain for a private agreement, with or without a salt", () => {
+      expect(lengthConditions(privateCopy(agreements["validation-test"]))).toEqual([]);
+      expect(lengthConditions(privateCopy(agreements["validation-test"], SALT))).toEqual([]);
+    });
+
+    it("leave the other conditions of a private agreement in place", () => {
+      const plain = transformAgreementToOnChainParams(agreements["validation-test"], undefined, FIXTURES["validation-test"] as any);
+      const priv = transformAgreementToOnChainParams(privateCopy(agreements["validation-test"]), undefined, FIXTURES["validation-test"] as any);
+      const others = (params: typeof plain) =>
+        params.inputDefs.flatMap((def) => def.conditions).filter((condition) => !lengthOps.includes(condition.op));
+      expect(others(priv)).toEqual(others(plain));
     });
   });
 });
