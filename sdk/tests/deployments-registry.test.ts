@@ -19,10 +19,14 @@ import {
 
 type DeploymentRecord = { implementation: string; factory: string; chainId: string; network: string; version?: string };
 
-// The records the registry is generated from, read independently of it.
+// The records the registry is generated from, read independently of it. A record
+// of a local network is left aside, as the generator leaves it: it is not part of
+// the repository, and a local chain borrows the chain id of a public one.
 const DEPLOYMENTS_DIR = path.resolve(__dirname, "../../contracts/deployments");
+const LOCAL_NETWORKS = ["hardhat", "localhost"];
 const records: DeploymentRecord[] = fs
   .readdirSync(DEPLOYMENTS_DIR)
+  .filter((network) => !LOCAL_NETWORKS.includes(network.toLowerCase()))
   .map((network) => path.join(DEPLOYMENTS_DIR, network, "AgreementsProtocol.json"))
   .filter((file) => fs.existsSync(file))
   .map((file) => JSON.parse(fs.readFileSync(file, "utf-8")));
@@ -30,9 +34,11 @@ const supported = records.filter((record) => record.version === "1.1");
 const unsupported = records.filter((record) => record.version !== "1.1");
 
 describe("the bundled deployments registry", () => {
-  it("has records to check, and the three test networks are V1.1", () => {
+  it("has records to check, and the three test networks and the two production networks are V1.1", () => {
     expect(records.length).toBeGreaterThanOrEqual(5);
-    expect(supported.map((record) => record.chainId).sort()).toEqual(expect.arrayContaining(["11155111", "59141", "84532"]));
+    expect(supported.map((record) => record.chainId).sort()).toEqual(
+      expect.arrayContaining(["11155111", "59141", "59144", "84532", "8453"]),
+    );
   });
 
   it.each(supported.map((record) => [record.network, record] as const))(
@@ -48,7 +54,11 @@ describe("the bundled deployments registry", () => {
     }
   );
 
-  it.each(unsupported.map((record) => [record.network, record] as const))(
+  // Every recorded network is V1.1 once the production networks are deployed, so
+  // this block can be empty. deployments-version-filter.test.ts keeps the rule
+  // covered with a registry that holds other versions.
+  const eachUnsupported = unsupported.length > 0 ? it.each(unsupported.map((record) => [record.network, record] as const)) : it.skip.each([["no network", records[0]] as const]);
+  eachUnsupported(
     "%s: a network whose recorded deployment is not V1.1 comes back from no lookup",
     (_network, record) => {
       const chainId = Number(record.chainId);
