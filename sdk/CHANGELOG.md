@@ -2,7 +2,7 @@
 
 All notable changes to `@shodai-network/agreements-protocol-evm` are recorded here.
 
-## Unreleased
+## 0.3.0
 
 ### Private agreements
 
